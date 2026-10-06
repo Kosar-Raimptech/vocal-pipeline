@@ -9,7 +9,7 @@
 #include "args.h"
 #include "backend.h"
 #include "compare.h"
-#include "fastconformer-dumps.h"
+#include "reference-dumps.h"
 #include "fastconformer/frontend.h"
 #include "fastconformer/layout.h"
 #include "ggml-cpu.h"
@@ -31,7 +31,7 @@ int main(int argc, char ** argv) {
         {
             const ModelFile model(args[1], backend, layout);
             const Frontend frontend(model);
-            for (const auto & d : fastconformer_dumps(args[2], model)) {
+            for (const auto & d : reference_dumps(args[2], model)) {
                 const Npy audio = read_npy((d / "audio.npy").u8string());
                 const Npy want = read_npy((d / "features.npy").u8string());
                 const std::vector<float> got = frontend.features(audio.f32);
