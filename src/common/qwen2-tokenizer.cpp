@@ -1,7 +1,6 @@
 #include "qwen2-tokenizer.h"
 
 #include <algorithm>
-#include <climits>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -183,18 +182,26 @@ std::vector<int32_t> Qwen2Tokenizer::bpe(const std::string & piece) const {
         if (it != vocab_.end()) return {it->second};
     }
     while (symbols.size() > 1) {
-        int best = INT_MAX;
-        size_t at = 0;
-        for (size_t k = 0; k + 1 < symbols.size(); k++) {
+        auto best = ranks_.end();
+        for (size_t k = 0; k + 1 < symbols.size(); ++k) {
             const auto it = ranks_.find({symbols[k], symbols[k + 1]});
-            if (it != ranks_.end() && it->second < best) {
-                best = it->second;
-                at = k;
-            }
+            if (it != ranks_.end() && (best == ranks_.end() || it->second < best->second)) best = it;
         }
-        if (best == INT_MAX) break;
-        symbols[at] += symbols[at + 1];
-        symbols.erase(symbols.begin() + at + 1);
+        if (best == ranks_.end()) break;
+        // SuperBPE can keep a whole passage in one piece. Merge every non-overlapping occurrence
+        // from left to right before looking up ranks again, as the reference tokenizer does.
+        const auto & pair = best->first;
+        size_t out = 0;
+        for (size_t i = 0; i < symbols.size(); ++i) {
+            if (i + 1 < symbols.size() && symbols[i] == pair.first && symbols[i + 1] == pair.second) {
+                symbols[out] = pair.first + pair.second;
+                ++i;
+            } else if (out != i) {
+                symbols[out] = std::move(symbols[i]);
+            }
+            ++out;
+        }
+        symbols.resize(out);
     }
     std::vector<int32_t> ids;
     for (const std::string & s : symbols) {
@@ -216,18 +223,20 @@ std::vector<int32_t> Qwen2Tokenizer::encode(const std::string & text) const {
 
 std::string Qwen2Tokenizer::decode(const std::vector<int32_t> & ids) const {
     std::string bytes;
-    for (int32_t id : ids) {
-        if (id < 0 || (size_t) id >= tokens_.size()) continue;
-        const std::string & token = tokens_[id];
-        const std::optional<std::vector<uint32_t>> chars = decode_utf8(token);
-        std::string mapped;
-        bool byte_level = chars.has_value();
-        for (size_t i = 0; byte_level && i < chars->size(); i++) {
-            const auto it = unicode_to_byte_.find((*chars)[i]);
-            if (it == unicode_to_byte_.end()) byte_level = false;
-            else mapped += (char) it->second;
-        }
-        bytes += byte_level ? mapped : token;
-    }
+    for (int32_t id : ids) bytes += token_bytes(id);
     return replace_invalid_utf8(bytes);
+}
+
+std::string Qwen2Tokenizer::token_bytes(int32_t id) const {
+    if (id < 0 || (size_t) id >= tokens_.size()) return {};
+    const std::string & token = tokens_[id];
+    const std::optional<std::vector<uint32_t>> chars = decode_utf8(token);
+    std::string mapped;
+    bool byte_level = chars.has_value();
+    for (size_t i = 0; byte_level && i < chars->size(); i++) {
+        const auto it = unicode_to_byte_.find((*chars)[i]);
+        if (it == unicode_to_byte_.end()) byte_level = false;
+        else mapped += (char) it->second;
+    }
+    return byte_level ? mapped : token;
 }
